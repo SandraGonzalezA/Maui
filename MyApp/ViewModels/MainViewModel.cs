@@ -8,169 +8,156 @@ namespace MyApp.ViewModels;
 public sealed class MainViewModel : INotifyPropertyChanged
 {
     private string _display = "0";
-    private string _expression = string.Empty;
-    private decimal? _firstOperand;
-    private string? _pendingOperator;
-    private bool _replaceDisplay;
+    private string _expression = "";
+    private double? _accumulator;
+    private string? _operator;
+
+    private bool _resetOnNextDigit;
 
     public MainViewModel()
     {
-        DigitCommand = new Command<string>(AppendDigit);
-        DecimalCommand = new Command(AppendDecimal);
-        OperatorCommand = new Command<string>(ChooseOperator);
-        EqualsCommand = new Command(Calculate);
-        ClearCommand = new Command(Clear);
-        BackspaceCommand = new Command(Backspace);
-        PercentCommand = new Command(ApplyPercent);
-        ToggleSignCommand = new Command(ToggleSign);
+        DigitCommand = new Command<string>(OnDigit);
+        OperatorCommand = new Command<string>(OnOperator);
+        EqualsCommand = new Command(OnEquals);
+        ClearCommand = new Command(OnClear);
+        DecimalCommand = new Command(OnDecimal);
+        ToggleSignCommand = new Command(OnToggleSign);
+        PercentCommand = new Command(OnPercent);
+        BackspaceCommand = new Command(OnBackspace);
+        CelsiusToFahrenheitCommand = new Command(OnCelsiusToFahrenheit);
+        FahrenheitToCelsiusCommand = new Command(OnFahrenheitToCelsius);
     }
 
     public string Display
     {
         get => _display;
-        private set => SetProperty(ref _display, value);
+        private set { if (_display != value) { _display = value; OnPropertyChanged(); } }
     }
 
     public string Expression
     {
         get => _expression;
-        private set => SetProperty(ref _expression, value);
+        private set { if (_expression != value) { _expression = value; OnPropertyChanged(); } }
     }
-
+    
     public ICommand DigitCommand { get; }
-    public ICommand DecimalCommand { get; }
     public ICommand OperatorCommand { get; }
     public ICommand EqualsCommand { get; }
     public ICommand ClearCommand { get; }
-    public ICommand BackspaceCommand { get; }
-    public ICommand PercentCommand { get; }
+    public ICommand DecimalCommand { get; }
     public ICommand ToggleSignCommand { get; }
+    public ICommand PercentCommand { get; }
+    public ICommand BackspaceCommand { get; }
 
-    public event PropertyChangedEventHandler? PropertyChanged;
+    public ICommand CelsiusToFahrenheitCommand { get; }
 
-    private void AppendDigit(string? digit)
+    public ICommand FahrenheitToCelsiusCommand { get; }
+
+    private double Current => double.Parse(Display, CultureInfo.InvariantCulture);
+
+    private static string Format(double v)
+        => double.IsNaN(v) || double.IsInfinity(v) ? "Error" : v.ToString("G12", CultureInfo.InvariantCulture);
+
+    private void OnDigit(string? d)
     {
-        if (string.IsNullOrEmpty(digit))
-            return;
-
-        Display = _replaceDisplay || Display == "0"
-            ? digit
-            : Display + digit;
-        _replaceDisplay = false;
+        if (d is null) return;
+        if (Display == "Error") OnClear();
+        if (_resetOnNextDigit || Display == "0") { Display = d; _resetOnNextDigit = false; }
+        else if (Display.Length < 15) Display += d;
     }
 
-    private void AppendDecimal()
+    private void OnDecimal()
     {
-        if (_replaceDisplay)
+        if (Display == "Error") OnClear();
+        if (_resetOnNextDigit) { Display = "0."; _resetOnNextDigit = false; return; }
+        if (!Display.Contains('.')) Display += ".";
+    }
+
+    private void OnOperator(string? op)
+    {
+        if (op is null || Display == "Error") return;
+        if (_operator is not null && !_resetOnNextDigit) Compute();
+        else _accumulator = Current;
+        _operator = op;
+        Expression = $"{Format(_accumulator ?? 0)} {op}";
+        _resetOnNextDigit = true;
+    }
+
+    private void OnEquals()
+    {
+        if (_operator is null || _accumulator is null || Display == "Error") return;
+        var left = Format(_accumulator.Value);
+        var right = Display;
+        var op = _operator;
+        Compute();
+        Expression = $"{left} {op} {right} =";
+        _operator = null;
+        _resetOnNextDigit = true;
+    }
+
+    private void Compute()
+    {
+        double a = _accumulator ?? 0, b = Current;
+        double r = _operator switch
         {
-            Display = "0.";
-            _replaceDisplay = false;
-            return;
-        }
-
-        if (!Display.Contains('.'))
-            Display += ".";
+            "+" => a + b,
+            "−" => a - b,
+            "×" => a * b,
+            "÷" => b == 0 ? double.NaN : a / b,
+            _ => b
+        };
+        Display = Format(r);
+        _accumulator = double.IsNaN(r) ? null : r;
     }
 
-    private void ChooseOperator(string? operation)
-    {
-        if (string.IsNullOrEmpty(operation))
-            return;
-
-        if (_firstOperand is not null && _pendingOperator is not null && !_replaceDisplay)
-            Calculate();
-
-        if (!decimal.TryParse(Display, NumberStyles.Any, CultureInfo.InvariantCulture, out var operand))
-            return;
-
-        _firstOperand = operand;
-        _pendingOperator = operation;
-        Expression = $"{Format(operand)} {operation}";
-        _replaceDisplay = true;
-    }
-
-    private void Calculate()
-    {
-        if (_firstOperand is null || _pendingOperator is null)
-            return;
-
-        if (!decimal.TryParse(Display, NumberStyles.Any, CultureInfo.InvariantCulture, out var secondOperand))
-            return;
-
-        decimal result;
-        try
-        {
-            result = _pendingOperator switch
-            {
-                "+" => _firstOperand.Value + secondOperand,
-                "-" => _firstOperand.Value - secondOperand,
-                "\u2212" => _firstOperand.Value - secondOperand,
-                "×" => _firstOperand.Value * secondOperand,
-                "÷" => secondOperand == 0
-                    ? throw new DivideByZeroException()
-                    : _firstOperand.Value / secondOperand,
-                _ => secondOperand
-            };
-        }
-        catch (DivideByZeroException)
-        {
-            Expression = "Error";
-            Display = "No se puede dividir entre cero";
-            _firstOperand = null;
-            _pendingOperator = null;
-            _replaceDisplay = true;
-            return;
-        }
-
-        Expression = $"{Format(_firstOperand.Value)} {_pendingOperator} {Format(secondOperand)} =";
-        Display = Format(result);
-        _firstOperand = null;
-        _pendingOperator = null;
-        _replaceDisplay = true;
-    }
-
-    private void Clear()
+    private void OnClear()
     {
         Display = "0";
-        Expression = string.Empty;
-        _firstOperand = null;
-        _pendingOperator = null;
-        _replaceDisplay = false;
+        Expression = "";
+        _accumulator = null;
+        _operator = null;
+        _resetOnNextDigit = false;
     }
 
-    private void Backspace()
+    private void OnToggleSign()
     {
-        if (_replaceDisplay)
-            return;
-
-        Display = Display.Length <= 1
-            ? "0"
-            : Display[..^1];
+        if (Display == "Error" || Display == "0") return;
+        Display = Display.StartsWith('-') ? Display[1..] : "-" + Display;
     }
 
-    private void ApplyPercent()
+    private void OnPercent()
     {
-        if (decimal.TryParse(Display, NumberStyles.Any, CultureInfo.InvariantCulture, out var value))
-            Display = Format(value / 100m);
+        if (Display == "Error") return;
+        Display = Format(Current / 100);
+        _resetOnNextDigit = true;
     }
 
-    private void ToggleSign()
+    private void OnBackspace()
     {
-        if (decimal.TryParse(Display, NumberStyles.Any, CultureInfo.InvariantCulture, out var value))
-            Display = Format(-value);
+        if (Display == "Error" || _resetOnNextDigit) return;
+        var s = Display[..^1];
+        Display = s is "" or "-" ? "0" : s;
     }
 
-    private static string Format(decimal value)
+    private void OnCelsiusToFahrenheit()
     {
-        return value.ToString("0.##########", CultureInfo.InvariantCulture);
+        if (Display == "Error") return;
+        double celsius = Current;
+        double fahrenheit = (celsius * 9 / 5) + 32;
+        Display = Format(fahrenheit);
+        _resetOnNextDigit = true;
     }
 
-    private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    private void OnFahrenheitToCelsius()
     {
-        if (EqualityComparer<T>.Default.Equals(field, value))
-            return;
-
-        field = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        if (Display == "Error") return;
+        double fahrenheit = Current;
+        double celsius = (fahrenheit - 32) * 5 / 9;
+        Display = Format(celsius);
+        _resetOnNextDigit = true;
     }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
